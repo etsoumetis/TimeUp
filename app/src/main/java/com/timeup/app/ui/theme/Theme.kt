@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalTextApi::class)
+
 package com.timeup.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -5,66 +7,191 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import com.timeup.app.R
 
-val IndigoPrimary = Color(0xFF4F46E5)
-val IndigoSecondary = Color(0xFF0D9488)
-val EmeraldSuccess = Color(0xFF10B981)
-val AmberWarning = Color(0xFFF59E0B)
-val RoseDanger = Color(0xFFE11D48)
+enum class ThemeMode { LIGHT, DARK, SYSTEM }
 
-private val LightColors = lightColorScheme(
-    primary = IndigoPrimary,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0E7FF),
-    onPrimaryContainer = Color(0xFF1E1B4B),
-    secondary = IndigoSecondary,
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFCCFBF1),
-    onSecondaryContainer = Color(0xFF134E4A),
-    tertiary = Color(0xFF7C3AED),
-    background = Color(0xFFF8FAFC),
-    surface = Color.White,
-    surfaceVariant = Color(0xFFF1F5F9),
-    onSurface = Color(0xFF0F172A),
-    onSurfaceVariant = Color(0xFF475569)
+@Immutable
+data class TColors(
+    val bg: Color,
+    val surface: Color,
+    val surfaceAlt: Color,
+    val ink: Color,
+    val inkSoft: Color,
+    val muted: Color,
+    val line: Color,
+    val accent: Color,
+    val onAccent: Color,
+    val activeBlue: Color,
+    val success: Color,
+    val danger: Color,
+    val isDark: Boolean
 )
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF818CF8),
-    onPrimary = Color(0xFF1E1B4B),
-    primaryContainer = Color(0xFF312E81),
-    onPrimaryContainer = Color(0xFFE0E7FF),
-    secondary = Color(0xFF2DD4BF),
-    onSecondary = Color(0xFF134E4A),
-    secondaryContainer = Color(0xFF115E59),
-    onSecondaryContainer = Color(0xFFCCFBF1),
-    tertiary = Color(0xFFA78BFA),
-    background = Color(0xFF0F172A),
-    surface = Color(0xFF1E293B),
-    surfaceVariant = Color(0xFF334155),
-    onSurface = Color(0xFFF8FAFC),
-    onSurfaceVariant = Color(0xFF94A3B8)
+/**
+ * Clean, standard modern app palette:
+ * - Pure white #FFFFFF canvas, cool neutral cards #F7F8FA
+ * - Blue (#2563EB) when in progress
+ * - Green (#16A34A) when completed (Success)
+ * - Red (#DC2626) ONLY when a period/deadline has passed without completion (Failure)
+ */
+private val LightPalette = TColors(
+    bg = Color(0xFFFFFFFF),
+    surface = Color(0xFFF7F8FA),
+    surfaceAlt = Color(0xFFEDF0F4),
+    ink = Color(0xFF0F1419),
+    inkSoft = Color(0xFF536471),
+    muted = Color(0xFF8B98A5),
+    line = Color(0xFFE6ECF0),
+    accent = Color(0xFF2563EB),
+    onAccent = Color(0xFFFFFFFF),
+    activeBlue = Color(0xFF2563EB),
+    success = Color(0xFF16A34A),
+    danger = Color(0xFFDC2626),
+    isDark = false
 )
 
-val SubjectColorPalette = listOf(
-    0xFF4F46E5L, // Indigo
-    0xFF0D9488L, // Teal
-    0xFFD97706L, // Amber
-    0xFFE11D48L, // Rose
-    0xFF7C3AEDL, // Violet
-    0xFF2563EBL, // Blue
-    0xFF059669L  // Emerald
+private val DarkPalette = TColors(
+    bg = Color(0xFF000000),
+    surface = Color(0xFF121417),
+    surfaceAlt = Color(0xFF1E2227),
+    ink = Color(0xFFF7F9F9),
+    inkSoft = Color(0xFF8B98A5),
+    muted = Color(0xFF6E767D),
+    line = Color(0xFF262A2E),
+    accent = Color(0xFF3B82F6),
+    onAccent = Color(0xFFFFFFFF),
+    activeBlue = Color(0xFF3B82F6),
+    success = Color(0xFF22C55E),
+    danger = Color(0xFFEF4444),
+    isDark = true
 )
+
+val SubjectPalette = listOf(
+    0xFF0F1419L,
+    0xFF2563EBL,
+    0xFF16A34AL,
+    0xFFDC2626L
+)
+
+/* ------------------------------------------------------------------ */
+/*  Typography — Manrope variable font (clean geometric sans-serif)    */
+/* ------------------------------------------------------------------ */
+
+private fun manrope(weight: Int) = Font(
+    resId = R.font.manrope,
+    weight = FontWeight(weight),
+    variationSettings = FontVariation.Settings(
+        FontVariation.weight(weight)
+    )
+)
+
+val ManropeFamily = FontFamily(
+    manrope(400),
+    manrope(500),
+    manrope(600),
+    manrope(700),
+    manrope(800)
+)
+
+@Immutable
+data class TType(
+    val display: TextStyle,
+    val headline: TextStyle,
+    val title: TextStyle,
+    val body: TextStyle,
+    val bodyStrong: TextStyle,
+    val label: TextStyle,
+    val caption: TextStyle,
+    val overline: TextStyle
+)
+
+private const val TNUM = "tnum"
+
+val TimeUpType = TType(
+    display = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(700), fontSize = 42.sp, lineHeight = 48.sp, letterSpacing = (-1.0).sp, fontFeatureSettings = TNUM),
+    headline = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(700), fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.5).sp),
+    title = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(600), fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = (-0.1).sp),
+    body = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(500), fontSize = 15.sp, lineHeight = 21.sp),
+    bodyStrong = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(700), fontSize = 15.sp, lineHeight = 21.sp, fontFeatureSettings = TNUM),
+    label = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(600), fontSize = 13.sp, lineHeight = 18.sp, fontFeatureSettings = TNUM),
+    caption = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(500), fontSize = 12.sp, lineHeight = 16.sp, fontFeatureSettings = TNUM),
+    overline = TextStyle(fontFamily = ManropeFamily, fontWeight = FontWeight(600), fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.2.sp)
+)
+
+private val LocalTColors = staticCompositionLocalOf { LightPalette }
+private val LocalTType = staticCompositionLocalOf { TimeUpType }
+
+object T {
+    val colors: TColors
+        @Composable get() = LocalTColors.current
+    val type: TType
+        @Composable get() = LocalTType.current
+}
 
 @Composable
 fun TimeUpTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    themeMode: ThemeMode = ThemeMode.LIGHT,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColors else LightColors
-    MaterialTheme(
-        colorScheme = colorScheme,
-        content = content
+    val darkTheme = when (themeMode) {
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+    val c = if (darkTheme) DarkPalette else LightPalette
+
+    val scheme = if (darkTheme) {
+        darkColorScheme(
+            primary = c.ink, onPrimary = c.bg, primaryContainer = c.surfaceAlt, onPrimaryContainer = c.ink,
+            secondary = c.ink, onSecondary = c.bg, secondaryContainer = c.surfaceAlt, onSecondaryContainer = c.ink,
+            background = c.bg, onBackground = c.ink, surface = c.surface, onSurface = c.ink,
+            surfaceVariant = c.surfaceAlt, onSurfaceVariant = c.inkSoft, outline = c.line, outlineVariant = c.line,
+            surfaceContainer = c.surface, surfaceContainerHigh = c.surface, surfaceContainerHighest = c.surfaceAlt,
+            surfaceContainerLow = c.surface, surfaceContainerLowest = c.bg
+        )
+    } else {
+        lightColorScheme(
+            primary = c.ink, onPrimary = c.bg, primaryContainer = c.surfaceAlt, onPrimaryContainer = c.ink,
+            secondary = c.ink, onSecondary = c.bg, secondaryContainer = c.surfaceAlt, onSecondaryContainer = c.ink,
+            background = c.bg, onBackground = c.ink, surface = c.surface, onSurface = c.ink,
+            surfaceVariant = c.surfaceAlt, onSurfaceVariant = c.inkSoft, outline = c.line, outlineVariant = c.line,
+            surfaceContainer = c.surface, surfaceContainerHigh = c.surface, surfaceContainerHighest = c.surfaceAlt,
+            surfaceContainerLow = c.surface, surfaceContainerLowest = c.bg
+        )
+    }
+
+    val base = MaterialTheme.typography
+    val typography = base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = ManropeFamily),
+        displayMedium = base.displayMedium.copy(fontFamily = ManropeFamily),
+        displaySmall = base.displaySmall.copy(fontFamily = ManropeFamily),
+        headlineLarge = base.headlineLarge.copy(fontFamily = ManropeFamily),
+        headlineMedium = base.headlineMedium.copy(fontFamily = ManropeFamily),
+        headlineSmall = base.headlineSmall.copy(fontFamily = ManropeFamily),
+        titleLarge = base.titleLarge.copy(fontFamily = ManropeFamily),
+        titleMedium = base.titleMedium.copy(fontFamily = ManropeFamily),
+        titleSmall = base.titleSmall.copy(fontFamily = ManropeFamily),
+        bodyLarge = base.bodyLarge.copy(fontFamily = ManropeFamily),
+        bodyMedium = base.bodyMedium.copy(fontFamily = ManropeFamily),
+        bodySmall = base.bodySmall.copy(fontFamily = ManropeFamily),
+        labelLarge = base.labelLarge.copy(fontFamily = ManropeFamily),
+        labelMedium = base.labelMedium.copy(fontFamily = ManropeFamily),
+        labelSmall = base.labelSmall.copy(fontFamily = ManropeFamily)
     )
+
+    CompositionLocalProvider(LocalTColors provides c, LocalTType provides TimeUpType) {
+        MaterialTheme(colorScheme = scheme, typography = typography, content = content)
+    }
 }

@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         IdeaEntity::class,
         EventActivityEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class TimeUpDatabase : RoomDatabase() {

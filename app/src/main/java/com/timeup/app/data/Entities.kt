@@ -86,7 +86,11 @@ data class EventActivityEntity(
     val title: String,
     val type: String = EventType.CONFERENCE.name, // CONFERENCE, EVENT, ACTIVITY, DEADLINE
     val dateEpochDay: Long, // LocalDate.toEpochDay()
-    val timeRange: String = "10:00 - 13:00",
+    val timeRange: String = "10:00",
+    val hour: Int = 10,
+    val minute: Int = 0,
+    val reminderOffsetMinutes: Int = 60, // -1 = none, 0 = on time, 15, 60, 1440 (1 day), 2880 (2 days)
+    val repeatIntervalMinutes: Int = 0,  // 0 = once, 60 = every 1h, 180 = every 3h, 1440 = daily
     val location: String = "",
     val notes: String = "",
     val isCompleted: Boolean = false

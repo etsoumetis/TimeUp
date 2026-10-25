@@ -70,6 +70,9 @@ interface TimeUpDao {
     @Query("SELECT * FROM events_activities ORDER BY isCompleted ASC, dateEpochDay ASC")
     fun getAllEvents(): Flow<List<EventActivityEntity>>
 
+    @Query("SELECT * FROM events_activities WHERE id = :id LIMIT 1")
+    suspend fun getEventById(id: Long): EventActivityEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvent(event: EventActivityEntity): Long
 

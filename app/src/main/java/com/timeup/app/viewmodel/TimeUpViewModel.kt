@@ -13,162 +13,172 @@ import com.timeup.app.data.SubjectEntity
 import com.timeup.app.data.TimeHorizon
 import com.timeup.app.data.TimeUpDatabase
 import com.timeup.app.i18n.AppLanguage
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import com.timeup.app.i18n.Strings
+import com.timeup.app.i18n.stringsFor
+import com.timeup.app.timer.EventReminderScheduler
+import com.timeup.app.timer.TimerNotifier
+import com.timeup.app.timer.TimerState
+import com.timeup.app.timer.TimerStore
+import com.timeup.app.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.time.temporal.WeekFields
 
-data class SubjectProgress(
+enum class StatsRange { WEEK, MONTH, YEAR }
+
+enum class OutcomeStatus { SUCCESS, FAILED, IN_PROGRESS, FUTURE }
+
+data class DayOutcome(
+    val label: String,
+    val minutes: Int,
+    val status: OutcomeStatus
+)
+
+data class SubjectWeek(
     val subject: SubjectEntity,
-    val studiedOnDayMinutes: Int,
-    val studiedInWeekMinutes: Int,
-    val studiedInMonthMinutes: Int,
-    val studiedTotalMinutes: Int,
-    val remainingWeekMinutes: Int,
-    val isWeeklyGoalMet: Boolean,
-    val weekProgressFraction: Float,
-    val dailyBreakdown: List<Pair<LocalDate, Int>> // Mon..Sun of selected week
+    val weekMinutes: Int,
+    val todayMinutes: Int,
+    val totalSuccessWeeks: Int = 0,
+    val totalFailedWeeks: Int = 0,
+    val lastWeekFailed: Boolean = false
+) {
+    val target: Int get() = subject.weeklyTargetMinutes
+    val remaining: Int get() = (target - weekMinutes).coerceAtLeast(0)
+    val fraction: Float get() = if (target > 0) (weekMinutes.toFloat() / target).coerceIn(0f, 1f) else 0f
+    val done: Boolean get() = target > 0 && weekMinutes >= target
+}
+
+data class Bar(
+    val label: String,
+    val minutes: Int,
+    val highlight: Boolean,
+    val status: OutcomeStatus = OutcomeStatus.IN_PROGRESS
 )
 
-data class PeriodGoalWithStatus(
+data class SubjectShare(
+    val subject: SubjectEntity,
+    val minutes: Int,
+    val prevMinutes: Int,
+    val periodSuccesses: Int = 0,
+    val periodFailures: Int = 0
+)
+
+data class PeriodTotal(
+    val label: String,
+    val minutes: Int,
+    val isCurrent: Boolean,
+    val status: OutcomeStatus = OutcomeStatus.IN_PROGRESS
+)
+
+data class StatsUi(
+    val range: StatsRange = StatsRange.WEEK,
+    val title: String = "",
+    val total: Int = 0,
+    val prevTotal: Int = 0,
+    val bars: List<Bar> = emptyList(),
+    val dailyAvg: Int = 0,
+    val bestDayLabel: String = "–",
+    val bestDayMinutes: Int = 0,
+    val sessions: Int = 0,
+    val streak: Int = 0,
+    val goalStreak: Int = 0,
+    val dailyGoalSuccesses: Int = 0,
+    val dailyGoalFailures: Int = 0,
+    val subjectWeeksSuccesses: Int = 0,
+    val subjectWeeksFailures: Int = 0,
+    val eventsSuccesses: Int = 0,
+    val eventsFailures: Int = 0,
+    val eventsInProgress: Int = 0,
+    val shares: List<SubjectShare> = emptyList(),
+    val history: List<PeriodTotal> = emptyList(),
+    val canGoForward: Boolean = false
+)
+
+data class GoalUi(
     val goal: PeriodGoalEntity,
-    val isAutoCompleted: Boolean,
     val currentMinutes: Int,
-    val effectiveCompleted: Boolean,
-    val linkedSubjectName: String?
+    val done: Boolean,
+    val failed: Boolean,
+    val subjectName: String?
 )
 
-data class StudyLogWithSubject(
-    val log: StudyLogEntity,
-    val subjectName: String,
-    val subjectColorHex: Long
-)
+data class LogUi(val log: StudyLogEntity, val subjectName: String, val color: Long)
 
-data class TimeUpUiState(
+data class UiState(
+    val loaded: Boolean = false,
     val language: AppLanguage = AppLanguage.EL,
-    val selectedDate: LocalDate = LocalDate.now(),
-    val selectedHorizon: TimeHorizon = TimeHorizon.DAY,
-    // Global Targets (in minutes)
-    val dailyGeneralTargetMinutes: Int = 120,   // Default: 2 hours / day general study
-    val weeklyGeneralTargetMinutes: Int = 840,  // Default: 14 hours / week general study
-    val monthlyGeneralTargetMinutes: Int = 3600,// Default: 60 hours / month general study
-    // Computed Global Study Totals
-    val studiedSelectedDayMinutes: Int = 0,
-    val studiedSelectedWeekMinutes: Int = 0,
-    val studiedSelectedMonthMinutes: Int = 0,
-    val studiedAllTimeMinutes: Int = 0,
-    val isDailyGeneralGoalMet: Boolean = false,
-    val isWeeklyGeneralGoalMet: Boolean = false,
-    val isMonthlyGeneralGoalMet: Boolean = false,
-    // Subjects & Progress
-    val subjectProgressList: List<SubjectProgress> = emptyList(),
-    val totalRemainingSubjectWeekMinutes: Int = 0,
-    // Logs
-    val logsForSelectedDay: List<StudyLogWithSubject> = emptyList(),
-    val logsForSelectedWeek: List<StudyLogWithSubject> = emptyList(),
-    // Period Goals (Day / Week / Month / Year)
-    val goalsForSelectedPeriod: List<PeriodGoalWithStatus> = emptyList(),
-    // Ideas
-    val allIdeas: List<IdeaEntity> = emptyList(),
-    // Conferences, Events & Activities
-    val allEvents: List<EventActivityEntity> = emptyList(),
-    val eventsForSelectedPeriod: List<EventActivityEntity> = emptyList(),
-    // Live Study Timer
-    val timerRunning: Boolean = false,
-    val timerElapsedSeconds: Int = 0,
-    val timerSelectedSubjectId: Long? = null
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val defaultSubjectTarget: Int = 120,
+    val today: LocalDate = LocalDate.now(),
+    val dailyTarget: Int = 120,
+    val weeklyTarget: Int = 840,
+    val monthlyTarget: Int = 3600,
+    val todayMinutes: Int = 0,
+    val weekMinutes: Int = 0,
+    val monthMinutes: Int = 0,
+    val weekDayOutcomes: List<DayOutcome> = emptyList(),
+    val weekDailySuccesses: Int = 0,
+    val weekDailyFailures: Int = 0,
+    val subjects: List<SubjectWeek> = emptyList(),
+    val recentLogs: List<LogUi> = emptyList(),
+    val events: List<EventActivityEntity> = emptyList(),
+    val upcoming: List<EventActivityEntity> = emptyList(),
+    val ideas: List<IdeaEntity> = emptyList(),
+    val goalHorizon: TimeHorizon = TimeHorizon.WEEK,
+    val goalDate: LocalDate = LocalDate.now(),
+    val goals: List<GoalUi> = emptyList(),
+    val stats: StatsUi = StatsUi()
 )
 
 class TimeUpViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val app = application
     private val dao = TimeUpDatabase.getInstance(application).dao()
     private val prefs = application.getSharedPreferences("timeup_prefs", Context.MODE_PRIVATE)
 
-    private val _language = MutableStateFlow(
-        if (prefs.getString("lang", "EL") == "EN") AppLanguage.EN else AppLanguage.EL
-    )
-    private val _selectedDate = MutableStateFlow(LocalDate.now())
-    private val _selectedHorizon = MutableStateFlow(TimeHorizon.DAY)
-
-    private val _dailyGeneralTarget = MutableStateFlow(prefs.getInt("daily_target_min", 120))
-    private val _weeklyGeneralTarget = MutableStateFlow(prefs.getInt("weekly_target_min", 840))
-    private val _monthlyGeneralTarget = MutableStateFlow(prefs.getInt("monthly_target_min", 3600))
-
-    // Live timer flows
-    private val _timerRunning = MutableStateFlow(false)
-    private val _timerElapsedSeconds = MutableStateFlow(0)
-    private val _timerSelectedSubjectId = MutableStateFlow<Long?>(null)
-    private var timerJob: Job? = null
-
-    init {
-        seedInitialDataIfNeeded()
-    }
-
-    private data class UserConfigState(
+    private data class Config(
         val lang: AppLanguage,
-        val date: LocalDate,
-        val horizon: TimeHorizon,
+        val themeMode: ThemeMode,
+        val defaultSubjectTarget: Int,
         val dailyTarget: Int,
         val weeklyTarget: Int,
         val monthlyTarget: Int,
-        val timerRunning: Boolean,
-        val timerSeconds: Int,
-        val timerSubjectId: Long?
+        val today: LocalDate,
+        val statsRange: StatsRange,
+        val statsAnchor: LocalDate,
+        val goalHorizon: TimeHorizon,
+        val goalDate: LocalDate
     )
 
-    private val configFlow = combine(
-        _language,
-        _selectedDate,
-        _selectedHorizon,
-        _dailyGeneralTarget,
-        _weeklyGeneralTarget
-    ) { lang, date, horizon, dailyT, weeklyT ->
-        UserConfigState(
-            lang = lang,
-            date = date,
-            horizon = horizon,
-            dailyTarget = dailyT,
-            weeklyTarget = weeklyT,
-            monthlyTarget = _monthlyGeneralTarget.value,
-            timerRunning = _timerRunning.value,
-            timerSeconds = _timerElapsedSeconds.value,
-            timerSubjectId = _timerSelectedSubjectId.value
+    private val config = MutableStateFlow(
+        Config(
+            lang = if (prefs.getString("lang", "EL") == "EN") AppLanguage.EN else AppLanguage.EL,
+            themeMode = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", "LIGHT") ?: "LIGHT") }.getOrDefault(ThemeMode.LIGHT),
+            defaultSubjectTarget = prefs.getInt("default_subject_target_min", 120),
+            dailyTarget = prefs.getInt("daily_target_min", 120),
+            weeklyTarget = prefs.getInt("weekly_target_min", 840),
+            monthlyTarget = prefs.getInt("monthly_target_min", 3600),
+            today = LocalDate.now(),
+            statsRange = StatsRange.WEEK,
+            statsAnchor = LocalDate.now(),
+            goalHorizon = TimeHorizon.WEEK,
+            goalDate = LocalDate.now()
         )
-    }.combine(
-        combine(_monthlyGeneralTarget, _timerRunning, _timerElapsedSeconds, _timerSelectedSubjectId) { mT, run, sec, subId ->
-            Quadruple(mT, run, sec, subId)
-        }
-    ) { base, timerQuad ->
-        base.copy(
-            monthlyTarget = timerQuad.first,
-            timerRunning = timerQuad.second,
-            timerSeconds = timerQuad.third,
-            timerSubjectId = timerQuad.fourth
-        )
-    }
+    )
 
-    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    val timer: StateFlow<TimerState> = TimerStore.state
 
-    private val dbFlow = combine(
-        dao.getAllSubjects(),
-        dao.getAllStudyLogs(),
-        dao.getAllPeriodGoals(),
-        dao.getAllIdeas(),
-        dao.getAllEvents()
-    ) { subjects, logs, goals, ideas, events ->
-        DbSnapshot(subjects, logs, goals, ideas, events)
-    }
-
-    private data class DbSnapshot(
+    private data class Db(
         val subjects: List<SubjectEntity>,
         val logs: List<StudyLogEntity>,
         val goals: List<PeriodGoalEntity>,
@@ -176,543 +186,642 @@ class TimeUpViewModel(application: Application) : AndroidViewModel(application) 
         val events: List<EventActivityEntity>
     )
 
-    val uiState: StateFlow<TimeUpUiState> = combine(configFlow, dbFlow) { cfg, db ->
-        val selectedEpochDay = cfg.date.toEpochDay()
-        val weekStart = cfg.date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val weekEnd = cfg.date.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
-        val weekStartEpoch = weekStart.toEpochDay()
-        val weekEndEpoch = weekEnd.toEpochDay()
+    private val db = combine(
+        dao.getAllSubjects(), dao.getAllStudyLogs(), dao.getAllPeriodGoals(), dao.getAllIdeas(), dao.getAllEvents()
+    ) { s, l, g, i, e -> Db(s, l, g, i, e) }
 
-        val yearMonth = YearMonth.from(cfg.date)
-        val monthStartEpoch = yearMonth.atDay(1).toEpochDay()
-        val monthEndEpoch = yearMonth.atEndOfMonth().toEpochDay()
+    val ui: StateFlow<UiState> = combine(config, db) { cfg, d -> build(cfg, d) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UiState())
 
-        val yearStartEpoch = LocalDate.of(cfg.date.year, 1, 1).toEpochDay()
-        val yearEndEpoch = LocalDate.of(cfg.date.year, 12, 31).toEpochDay()
+    init {
+        TimerStore.load(application)
+        seedOnce()
+    }
 
-        // Compute global study minutes
-        val dayMinutes = db.logs.filter { it.dateEpochDay == selectedEpochDay }.sumOf { it.durationMinutes }
-        val weekMinutes = db.logs.filter { it.dateEpochDay in weekStartEpoch..weekEndEpoch }.sumOf { it.durationMinutes }
-        val monthMinutes = db.logs.filter { it.dateEpochDay in monthStartEpoch..monthEndEpoch }.sumOf { it.durationMinutes }
-        val allTimeMinutes = db.logs.sumOf { it.durationMinutes }
+    /* ------------------------------------------------------------------ */
+    /*  State building                                                     */
+    /* ------------------------------------------------------------------ */
 
-        // Subject progress calculation with auto-tick logic
-        val weekDays = (0L..6L).map { weekStart.plusDays(it) }
-        val subjectProgressList = db.subjects.map { subject ->
-            val subLogs = db.logs.filter { it.subjectId == subject.id }
-            val subDayMin = subLogs.filter { it.dateEpochDay == selectedEpochDay }.sumOf { it.durationMinutes }
-            val subWeekMin = subLogs.filter { it.dateEpochDay in weekStartEpoch..weekEndEpoch }.sumOf { it.durationMinutes }
-            val subMonthMin = subLogs.filter { it.dateEpochDay in monthStartEpoch..monthEndEpoch }.sumOf { it.durationMinutes }
-            val subTotalMin = subLogs.sumOf { it.durationMinutes }
-            val remainingWeek = (subject.weeklyTargetMinutes - subWeekMin).coerceAtLeast(0)
-            val isGoalMet = subWeekMin >= subject.weeklyTargetMinutes && subject.weeklyTargetMinutes > 0
-            val progress = if (subject.weeklyTargetMinutes > 0) {
-                (subWeekMin.toFloat() / subject.weeklyTargetMinutes.toFloat()).coerceIn(0f, 1f)
-            } else 1f
-            val breakdown = weekDays.map { d ->
-                val dEpoch = d.toEpochDay()
-                d to subLogs.filter { it.dateEpochDay == dEpoch }.sumOf { it.durationMinutes }
+    private fun build(cfg: Config, d: Db): UiState {
+        val s = stringsFor(cfg.lang)
+        val today = cfg.today
+        val todayE = today.toEpochDay()
+        val (wStart, wEnd) = weekRange(today)
+        val ym = YearMonth.from(today)
+        val mStart = ym.atDay(1).toEpochDay()
+        val mEnd = ym.atEndOfMonth().toEpochDay()
+
+        val byDay: Map<Long, Int> = d.logs.groupBy { it.dateEpochDay }.mapValues { e -> e.value.sumOf { it.durationMinutes } }
+        fun sumRange(a: Long, b: Long) = byDay.entries.filter { it.key in a..b }.sumOf { it.value }
+
+        // 7-day daily goal outcomes for current week
+        val weekDayOutcomes = (0..6).map { i ->
+            val day = LocalDate.ofEpochDay(wStart + i)
+            val min = byDay[day.toEpochDay()] ?: 0
+            val met = cfg.dailyTarget > 0 && min >= cfg.dailyTarget
+            val status = when {
+                met -> OutcomeStatus.SUCCESS
+                day.toEpochDay() < todayE -> OutcomeStatus.FAILED
+                day.toEpochDay() == todayE -> OutcomeStatus.IN_PROGRESS
+                else -> OutcomeStatus.FUTURE
+            }
+            DayOutcome(label = s.dayLetters[i], minutes = min, status = status)
+        }
+        val weekDailySuccesses = weekDayOutcomes.count { it.status == OutcomeStatus.SUCCESS }
+        val weekDailyFailures = weekDayOutcomes.count { it.status == OutcomeStatus.FAILED }
+
+        // Earliest week with study logs to measure past weekly subject successes/failures
+        val earliestLogDay = d.logs.minOfOrNull { it.dateEpochDay }
+        val firstTrackWeekStart = if (earliestLogDay != null && earliestLogDay < wStart) {
+            weekRange(LocalDate.ofEpochDay(earliestLogDay)).first
+        } else wStart
+
+        val subjectWeeks = d.subjects.map { sub ->
+            val logs = d.logs.filter { it.subjectId == sub.id }
+            val wMin = logs.filter { it.dateEpochDay in wStart..wEnd }.sumOf { it.durationMinutes }
+            val tMin = logs.filter { it.dateEpochDay == todayE }.sumOf { it.durationMinutes }
+
+            var succ = if (sub.weeklyTargetMinutes > 0 && wMin >= sub.weeklyTargetMinutes) 1 else 0
+            var fail = 0
+            var lastFailed = false
+            var ws = firstTrackWeekStart
+            while (ws < wStart) {
+                val we = ws + 6
+                val pwMin = logs.filter { it.dateEpochDay in ws..we }.sumOf { it.durationMinutes }
+                if (sub.weeklyTargetMinutes > 0) {
+                    if (pwMin >= sub.weeklyTargetMinutes) {
+                        succ++
+                    } else {
+                        fail++
+                        if (ws == wStart - 7) lastFailed = true
+                    }
+                }
+                ws += 7
             }
 
-            SubjectProgress(
-                subject = subject,
-                studiedOnDayMinutes = subDayMin,
-                studiedInWeekMinutes = subWeekMin,
-                studiedInMonthMinutes = subMonthMin,
-                studiedTotalMinutes = subTotalMin,
-                remainingWeekMinutes = remainingWeek,
-                isWeeklyGoalMet = isGoalMet,
-                weekProgressFraction = progress,
-                dailyBreakdown = breakdown
+            SubjectWeek(
+                subject = sub,
+                weekMinutes = wMin,
+                todayMinutes = tMin,
+                totalSuccessWeeks = succ,
+                totalFailedWeeks = fail,
+                lastWeekFailed = lastFailed
             )
         }
+        val subjectMap = d.subjects.associateBy { it.id }
 
-        val subjectMap = db.subjects.associateBy { it.id }
-
-        val logsDay = db.logs
-            .filter { it.dateEpochDay == selectedEpochDay }
-            .map { log ->
-                val sub = subjectMap[log.subjectId]
-                StudyLogWithSubject(
-                    log = log,
-                    subjectName = sub?.name ?: "Μάθημα / Subject",
-                    subjectColorHex = sub?.colorHex ?: 0xFF4F46E5
-                )
-            }
-
-        val logsWeek = db.logs
-            .filter { it.dateEpochDay in weekStartEpoch..weekEndEpoch }
-            .map { log ->
-                val sub = subjectMap[log.subjectId]
-                StudyLogWithSubject(
-                    log = log,
-                    subjectName = sub?.name ?: "Μάθημα / Subject",
-                    subjectColorHex = sub?.colorHex ?: 0xFF4F46E5
-                )
-            }
-
-        // Period Goals for selected horizon & date
-        val activePeriodKey = getPeriodKey(cfg.date, cfg.horizon)
-        val periodLogsRange = when (cfg.horizon) {
-            TimeHorizon.DAY -> selectedEpochDay..selectedEpochDay
-            TimeHorizon.WEEK -> weekStartEpoch..weekEndEpoch
-            TimeHorizon.MONTH -> monthStartEpoch..monthEndEpoch
-            TimeHorizon.YEAR -> yearStartEpoch..yearEndEpoch
+        val recent = d.logs.take(12).map {
+            val sub = subjectMap[it.subjectId]
+            LogUi(it, sub?.name ?: "—", sub?.colorHex ?: 0xFF9B9A93)
         }
-        val goalsForPeriod = db.goals
-            .filter { it.horizon == cfg.horizon.name && it.periodKey == activePeriodKey }
-            .map { goal ->
-                val currentMin = if (goal.targetMinutes > 0) {
-                    db.logs.filter { log ->
-                        log.dateEpochDay in periodLogsRange &&
-                            (goal.linkedSubjectId == null || log.subjectId == goal.linkedSubjectId)
-                    }.sumOf { it.durationMinutes }
-                } else 0
-                val autoDone = goal.targetMinutes > 0 && currentMin >= goal.targetMinutes
-                PeriodGoalWithStatus(
-                    goal = goal,
-                    isAutoCompleted = autoDone,
-                    currentMinutes = currentMin,
-                    effectiveCompleted = goal.isCompleted || autoDone,
-                    linkedSubjectName = goal.linkedSubjectId?.let { subjectMap[it]?.name }
-                )
-            }
 
-        val eventsInPeriod = db.events.filter { it.dateEpochDay in periodLogsRange }
+        val upcoming = d.events.filter { !it.isCompleted && it.dateEpochDay >= todayE }
+            .sortedBy { it.dateEpochDay }
+            .take(3)
 
-        val effectiveTimerSubId = cfg.timerSubjectId ?: db.subjects.firstOrNull()?.id
+        // Goals for the selected horizon/period
+        val key = periodKey(cfg.goalDate, cfg.goalHorizon)
+        val goalRange = periodRange(cfg.goalDate, cfg.goalHorizon)
+        val isPastGoalPeriod = goalRange.last < todayE
+        val goals = d.goals.filter { it.horizon == cfg.goalHorizon.name && it.periodKey == key }.map { g ->
+            val minutes = if (g.targetMinutes > 0) {
+                d.logs.filter { it.dateEpochDay in goalRange && (g.linkedSubjectId == null || it.subjectId == g.linkedSubjectId) }
+                    .sumOf { it.durationMinutes }
+            } else 0
+            val isDone = g.isCompleted || (g.targetMinutes > 0 && minutes >= g.targetMinutes)
+            GoalUi(
+                goal = g,
+                currentMinutes = minutes,
+                done = isDone,
+                failed = !isDone && isPastGoalPeriod,
+                subjectName = g.linkedSubjectId?.let { subjectMap[it]?.name }
+            )
+        }.sortedBy { it.done }
 
-        TimeUpUiState(
+        return UiState(
+            loaded = true,
             language = cfg.lang,
-            selectedDate = cfg.date,
-            selectedHorizon = cfg.horizon,
-            dailyGeneralTargetMinutes = cfg.dailyTarget,
-            weeklyGeneralTargetMinutes = cfg.weeklyTarget,
-            monthlyGeneralTargetMinutes = cfg.monthlyTarget,
-            studiedSelectedDayMinutes = dayMinutes,
-            studiedSelectedWeekMinutes = weekMinutes,
-            studiedSelectedMonthMinutes = monthMinutes,
-            studiedAllTimeMinutes = allTimeMinutes,
-            isDailyGeneralGoalMet = dayMinutes >= cfg.dailyTarget && cfg.dailyTarget > 0,
-            isWeeklyGeneralGoalMet = weekMinutes >= cfg.weeklyTarget && cfg.weeklyTarget > 0,
-            isMonthlyGeneralGoalMet = monthMinutes >= cfg.monthlyTarget && cfg.monthlyTarget > 0,
-            subjectProgressList = subjectProgressList,
-            totalRemainingSubjectWeekMinutes = subjectProgressList.sumOf { it.remainingWeekMinutes },
-            logsForSelectedDay = logsDay,
-            logsForSelectedWeek = logsWeek,
-            goalsForSelectedPeriod = goalsForPeriod,
-            allIdeas = db.ideas,
-            allEvents = db.events,
-            eventsForSelectedPeriod = eventsInPeriod,
-            timerRunning = cfg.timerRunning,
-            timerElapsedSeconds = cfg.timerSeconds,
-            timerSelectedSubjectId = effectiveTimerSubId
+            themeMode = cfg.themeMode,
+            defaultSubjectTarget = cfg.defaultSubjectTarget,
+            today = today,
+            dailyTarget = cfg.dailyTarget,
+            weeklyTarget = cfg.weeklyTarget,
+            monthlyTarget = cfg.monthlyTarget,
+            todayMinutes = byDay[todayE] ?: 0,
+            weekMinutes = sumRange(wStart, wEnd),
+            monthMinutes = sumRange(mStart, mEnd),
+            weekDayOutcomes = weekDayOutcomes,
+            weekDailySuccesses = weekDailySuccesses,
+            weekDailyFailures = weekDailyFailures,
+            subjects = subjectWeeks,
+            recentLogs = recent,
+            events = d.events.sortedWith(compareBy({ it.isCompleted }, { it.dateEpochDay })),
+            upcoming = upcoming,
+            ideas = d.ideas,
+            goalHorizon = cfg.goalHorizon,
+            goalDate = cfg.goalDate,
+            goals = goals,
+            stats = buildStats(cfg, d, byDay, s)
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = TimeUpUiState()
-    )
-
-    // --- Navigation & Language ---
-    fun toggleLanguage() {
-        val next = if (_language.value == AppLanguage.EL) AppLanguage.EN else AppLanguage.EL
-        _language.value = next
-        prefs.edit().putString("lang", next.name).apply()
     }
 
-    fun selectHorizon(horizon: TimeHorizon) {
-        _selectedHorizon.value = horizon
+    private fun buildStats(cfg: Config, d: Db, byDay: Map<Long, Int>, s: Strings): StatsUi {
+        val today = cfg.today
+        val todayE = today.toEpochDay()
+        val anchor = cfg.statsAnchor
+        val range = cfg.statsRange
+        fun sum(r: LongRange) = byDay.entries.filter { it.key in r }.sumOf { it.value }
+
+        val cur = statsRange(anchor, range)
+        val prevAnchor = shift(anchor, range, -1)
+        val prev = statsRange(prevAnchor, range)
+
+        val bars: List<Bar> = when (range) {
+            StatsRange.WEEK -> (0..6).map { i ->
+                val day = LocalDate.ofEpochDay(cur.first + i)
+                val min = byDay[day.toEpochDay()] ?: 0
+                val met = cfg.dailyTarget > 0 && min >= cfg.dailyTarget
+                val st = when {
+                    met -> OutcomeStatus.SUCCESS
+                    day.toEpochDay() < todayE -> OutcomeStatus.FAILED
+                    day.toEpochDay() == todayE -> OutcomeStatus.IN_PROGRESS
+                    else -> OutcomeStatus.FUTURE
+                }
+                Bar(s.dayLetters[i], min, day == today, st)
+            }
+            StatsRange.MONTH -> {
+                val ym = YearMonth.from(anchor)
+                (1..ym.lengthOfMonth()).map { dayOfMonth ->
+                    val day = ym.atDay(dayOfMonth)
+                    val label = if (dayOfMonth == 1 || dayOfMonth % 7 == 1) dayOfMonth.toString() else ""
+                    val min = byDay[day.toEpochDay()] ?: 0
+                    val met = cfg.dailyTarget > 0 && min >= cfg.dailyTarget
+                    val st = when {
+                        met -> OutcomeStatus.SUCCESS
+                        day.toEpochDay() < todayE -> OutcomeStatus.FAILED
+                        day.toEpochDay() == todayE -> OutcomeStatus.IN_PROGRESS
+                        else -> OutcomeStatus.FUTURE
+                    }
+                    Bar(label, min, day == today, st)
+                }
+            }
+            StatsRange.YEAR -> (1..12).map { mo ->
+                val ym = YearMonth.of(anchor.year, mo)
+                val min = sum(ym.atDay(1).toEpochDay()..ym.atEndOfMonth().toEpochDay())
+                val curYm = YearMonth.from(today)
+                val met = cfg.monthlyTarget > 0 && min >= cfg.monthlyTarget
+                val st = when {
+                    met -> OutcomeStatus.SUCCESS
+                    ym < curYm -> OutcomeStatus.FAILED
+                    ym == curYm -> OutcomeStatus.IN_PROGRESS
+                    else -> OutcomeStatus.FUTURE
+                }
+                Bar(s.monthLetters[mo - 1], min, ym == curYm, st)
+            }
+        }
+
+        val total = sum(cur)
+        val daysCounted = when {
+            todayE < cur.first -> 0L
+            todayE in cur -> todayE - cur.first + 1
+            else -> cur.last - cur.first + 1
+        }.coerceAtLeast(1)
+
+        val best = byDay.entries.filter { it.key in cur && it.value > 0 }.maxByOrNull { it.value }
+        val bestFmt = DateTimeFormatter.ofPattern("EEE d MMM", s.locale)
+
+        // Current study streak (any study > 0)
+        var streak = 0
+        var cursor = if ((byDay[todayE] ?: 0) > 0) todayE else todayE - 1
+        while ((byDay[cursor] ?: 0) > 0) {
+            streak++
+            cursor--
+        }
+
+        // Daily Goal Streak (consecutive days with >= dailyTarget)
+        var goalStreak = 0
+        if (cfg.dailyTarget > 0) {
+            var gCursor = if ((byDay[todayE] ?: 0) >= cfg.dailyTarget) todayE else todayE - 1
+            while ((byDay[gCursor] ?: 0) >= cfg.dailyTarget) {
+                goalStreak++
+                gCursor--
+            }
+        }
+
+        // Daily goal successes & failures in current stats range
+        var dailyGoalSuccesses = 0
+        var dailyGoalFailures = 0
+        if (cfg.dailyTarget > 0) {
+            for (dayE in cur) {
+                val min = byDay[dayE] ?: 0
+                if (min >= cfg.dailyTarget) {
+                    dailyGoalSuccesses++
+                } else if (dayE < todayE) {
+                    dailyGoalFailures++
+                }
+            }
+        }
+
+        // Weekly subject target successes & failures for weeks inside cur
+        val firstMonday = LocalDate.ofEpochDay(cur.first)
+            .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            .toEpochDay()
+        var subjectWeeksSuccesses = 0
+        var subjectWeeksFailures = 0
+
+        val shares = d.subjects.map { sub ->
+            val logs = d.logs.filter { it.subjectId == sub.id }
+            var subSucc = 0
+            var subFail = 0
+            var ws = firstMonday
+            while (ws <= cur.last) {
+                val we = ws + 6
+                val wMin = logs.filter { it.dateEpochDay in ws..we }.sumOf { it.durationMinutes }
+                if (sub.weeklyTargetMinutes > 0) {
+                    if (wMin >= sub.weeklyTargetMinutes) {
+                        subSucc++
+                    } else if (we < todayE) {
+                        subFail++
+                    }
+                }
+                ws += 7
+            }
+            subjectWeeksSuccesses += subSucc
+            subjectWeeksFailures += subFail
+
+            SubjectShare(
+                subject = sub,
+                minutes = logs.filter { it.dateEpochDay in cur }.sumOf { it.durationMinutes },
+                prevMinutes = logs.filter { it.dateEpochDay in prev }.sumOf { it.durationMinutes },
+                periodSuccesses = subSucc,
+                periodFailures = subFail
+            )
+        }.sortedByDescending { it.minutes }
+
+        // Events & PeriodGoals successes vs failures in cur
+        val eventsInRange = d.events.filter { it.dateEpochDay in cur }
+        val evSucc = eventsInRange.count { it.isCompleted }
+        val evFail = eventsInRange.count { !it.isCompleted && it.dateEpochDay < todayE }
+        val evInProg = eventsInRange.count { !it.isCompleted && it.dateEpochDay >= todayE }
+
+        val history = (5 downTo 0).map { back ->
+            val a = shift(anchor, range, -back.toLong())
+            val r = statsRange(a, range)
+            val m = sum(r)
+            val periodTarget = when (range) {
+                StatsRange.WEEK -> cfg.weeklyTarget
+                StatsRange.MONTH -> cfg.monthlyTarget
+                StatsRange.YEAR -> cfg.monthlyTarget * 12
+            }
+            val st = when {
+                periodTarget > 0 && m >= periodTarget -> OutcomeStatus.SUCCESS
+                r.last < todayE -> OutcomeStatus.FAILED
+                else -> OutcomeStatus.IN_PROGRESS
+            }
+            PeriodTotal(shortLabel(a, range, s), m, back == 0, st)
+        }
+
+        return StatsUi(
+            range = range,
+            title = title(anchor, range, s),
+            total = total,
+            prevTotal = sum(prev),
+            bars = bars,
+            dailyAvg = (total / daysCounted).toInt(),
+            bestDayLabel = best?.let { LocalDate.ofEpochDay(it.key).format(bestFmt) } ?: "–",
+            bestDayMinutes = best?.value ?: 0,
+            sessions = d.logs.count { it.dateEpochDay in cur },
+            streak = streak,
+            goalStreak = goalStreak,
+            dailyGoalSuccesses = dailyGoalSuccesses,
+            dailyGoalFailures = dailyGoalFailures,
+            subjectWeeksSuccesses = subjectWeeksSuccesses,
+            subjectWeeksFailures = subjectWeeksFailures,
+            eventsSuccesses = evSucc,
+            eventsFailures = evFail,
+            eventsInProgress = evInProg,
+            shares = shares,
+            history = history,
+            canGoForward = statsRange(anchor, range).first < statsRange(today, range).first
+        )
     }
 
-    fun selectDate(date: LocalDate) {
-        _selectedDate.value = date
+    private fun title(anchor: LocalDate, range: StatsRange, s: Strings): String = when (range) {
+        StatsRange.WEEK -> {
+            val r = statsRange(anchor, range)
+            val a = LocalDate.ofEpochDay(r.first)
+            val b = LocalDate.ofEpochDay(r.last)
+            val fmt = DateTimeFormatter.ofPattern("d MMM", s.locale)
+            if (a.month == b.month) "${a.dayOfMonth} – ${b.format(fmt)}" else "${a.format(fmt)} – ${b.format(fmt)}"
+        }
+        StatsRange.MONTH -> anchor.format(DateTimeFormatter.ofPattern("LLLL yyyy", s.locale)).replaceFirstChar { it.uppercase(s.locale) }
+        StatsRange.YEAR -> anchor.year.toString()
     }
 
-    fun shiftPeriod(delta: Long) {
-        val current = _selectedDate.value
-        _selectedDate.value = when (_selectedHorizon.value) {
-            TimeHorizon.DAY -> current.plusDays(delta)
-            TimeHorizon.WEEK -> current.plusWeeks(delta)
-            TimeHorizon.MONTH -> current.plusMonths(delta)
-            TimeHorizon.YEAR -> current.plusYears(delta)
+    private fun shortLabel(anchor: LocalDate, range: StatsRange, s: Strings): String = when (range) {
+        StatsRange.WEEK -> LocalDate.ofEpochDay(statsRange(anchor, range).first).format(DateTimeFormatter.ofPattern("d MMM", s.locale))
+        StatsRange.MONTH -> anchor.format(DateTimeFormatter.ofPattern("LLL", s.locale)).replaceFirstChar { it.uppercase(s.locale) }.trimEnd('.')
+        StatsRange.YEAR -> anchor.year.toString()
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Settings                                                           */
+    /* ------------------------------------------------------------------ */
+
+    fun setLanguage(lang: AppLanguage) {
+        prefs.edit().putString("lang", lang.name).apply()
+        config.update { it.copy(lang = lang) }
+        TimerNotifier.ensureChannel(app)
+        TimerNotifier.sync(app)
+        EventReminderScheduler.ensureChannel(app)
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString("theme_mode", mode.name).apply()
+        config.update { it.copy(themeMode = mode) }
+    }
+
+    fun setDefaultSubjectTarget(minutes: Int) {
+        val safe = minutes.coerceAtLeast(15)
+        prefs.edit().putInt("default_subject_target_min", safe).apply()
+        config.update { it.copy(defaultSubjectTarget = safe) }
+    }
+
+    fun applyDefaultTargetToAllSubjects() {
+        val target = config.value.defaultSubjectTarget
+        viewModelScope.launch {
+            ui.value.subjects.forEach { sw ->
+                dao.updateSubject(sw.subject.copy(weeklyTargetMinutes = target))
+            }
         }
     }
 
-    fun jumpToToday() {
-        _selectedDate.value = LocalDate.now()
-    }
-
-    // --- Global Targets ---
-    fun updateGeneralTargets(dailyMinutes: Int, weeklyMinutes: Int, monthlyMinutes: Int) {
-        val d = dailyMinutes.coerceAtLeast(15)
-        val w = weeklyMinutes.coerceAtLeast(30)
-        val m = monthlyMinutes.coerceAtLeast(60)
-        _dailyGeneralTarget.value = d
-        _weeklyGeneralTarget.value = w
-        _monthlyGeneralTarget.value = m
+    fun updateTargets(daily: Int, weekly: Int, monthly: Int) {
         prefs.edit()
-            .putInt("daily_target_min", d)
-            .putInt("weekly_target_min", w)
-            .putInt("monthly_target_min", m)
+            .putInt("daily_target_min", daily)
+            .putInt("weekly_target_min", weekly)
+            .putInt("monthly_target_min", monthly)
             .apply()
+        config.update { it.copy(dailyTarget = daily, weeklyTarget = weekly, monthlyTarget = monthly) }
     }
 
-    // --- Subjects & Study Logs ---
-    fun addSubject(name: String, weeklyTargetMinutes: Int, colorHex: Long) {
+    fun refreshDay() {
+        val now = LocalDate.now()
+        if (config.value.today != now) config.update { it.copy(today = now) }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Subjects & logs                                                    */
+    /* ------------------------------------------------------------------ */
+
+    fun saveSubject(existing: SubjectEntity?, name: String, weeklyTarget: Int, color: Long) {
         if (name.isBlank()) return
         viewModelScope.launch {
-            dao.insertSubject(
-                SubjectEntity(
-                    name = name.trim(),
-                    weeklyTargetMinutes = weeklyTargetMinutes.coerceAtLeast(15),
-                    colorHex = colorHex
-                )
-            )
+            if (existing == null) {
+                dao.insertSubject(SubjectEntity(name = name.trim(), weeklyTargetMinutes = weeklyTarget, colorHex = color))
+            } else {
+                dao.updateSubject(existing.copy(name = name.trim(), weeklyTargetMinutes = weeklyTarget, colorHex = color))
+                TimerStore.renameIfActive(app, existing.id, name.trim())
+                TimerNotifier.sync(app)
+            }
         }
     }
 
     fun deleteSubject(subject: SubjectEntity) {
+        if (TimerStore.current(app).subjectId == subject.id) discardTimer()
         viewModelScope.launch {
             dao.deleteLogsForSubject(subject.id)
             dao.deleteSubject(subject)
         }
     }
 
-    fun logStudySession(
-        subjectId: Long,
-        durationMinutes: Int,
-        note: String = "",
-        date: LocalDate = _selectedDate.value
-    ) {
-        if (durationMinutes <= 0) return
+    fun logStudy(subjectId: Long, minutes: Int, date: LocalDate, note: String) {
+        if (minutes <= 0) return
         viewModelScope.launch {
             dao.insertStudyLog(
-                StudyLogEntity(
-                    subjectId = subjectId,
-                    dateEpochDay = date.toEpochDay(),
-                    durationMinutes = durationMinutes,
-                    note = note.trim()
-                )
+                StudyLogEntity(subjectId = subjectId, dateEpochDay = date.toEpochDay(), durationMinutes = minutes, note = note.trim())
             )
         }
     }
 
-    fun deleteStudyLog(log: StudyLogEntity) {
-        viewModelScope.launch {
-            dao.deleteStudyLog(log)
+    fun deleteLog(log: StudyLogEntity) {
+        viewModelScope.launch { dao.deleteStudyLog(log) }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /*  Stopwatch                                                          */
+    /* ------------------------------------------------------------------ */
+
+    fun startTimer(subject: SubjectEntity) {
+        val current = TimerStore.current(app)
+        if (current.isActive && current.subjectId != subject.id) finishTimer()
+        if (current.isActive && current.subjectId == subject.id) {
+            resumeTimer()
+            return
         }
+        TimerStore.start(app, subject.id, subject.name)
+        TimerNotifier.sync(app)
     }
 
-    // --- Live Study Timer ---
-    fun selectTimerSubject(subjectId: Long) {
-        _timerSelectedSubjectId.value = subjectId
+    fun pauseTimer() {
+        TimerStore.pause(app)
+        TimerNotifier.sync(app)
     }
 
-    fun toggleTimer() {
-        if (_timerRunning.value) {
-            pauseTimer()
-        } else {
-            startTimer()
-        }
+    fun resumeTimer() {
+        TimerStore.resume(app)
+        TimerNotifier.sync(app)
     }
 
-    private fun startTimer() {
-        if (_timerRunning.value) return
-        _timerRunning.value = true
-        timerJob = viewModelScope.launch {
-            while (_timerRunning.value) {
-                delay(1000L)
-                _timerElapsedSeconds.value += 1
+    fun finishTimer() {
+        val s = TimerStore.current(app)
+        val minutes = s.elapsedMinutes()
+        TimerStore.clear(app)
+        TimerNotifier.sync(app)
+        if (s.isActive && minutes > 0) logStudy(s.subjectId, minutes, LocalDate.now(), "")
+    }
+
+    fun discardTimer() {
+        TimerStore.clear(app)
+        TimerNotifier.sync(app)
+    }
+
+    /** Called after the notification permission is granted. */
+    fun syncNotification() = TimerNotifier.sync(app)
+
+    /* ------------------------------------------------------------------ */
+    /*  Stats navigation                                                   */
+    /* ------------------------------------------------------------------ */
+
+    fun setStatsRange(range: StatsRange) = config.update { it.copy(statsRange = range, statsAnchor = it.today) }
+
+    fun shiftStats(delta: Long) = config.update { it.copy(statsAnchor = shift(it.statsAnchor, it.statsRange, delta)) }
+
+    /* ------------------------------------------------------------------ */
+    /*  Goals                                                              */
+    /* ------------------------------------------------------------------ */
+
+    fun setGoalHorizon(h: TimeHorizon) = config.update { it.copy(goalHorizon = h, goalDate = it.today) }
+
+    fun shiftGoalPeriod(delta: Long) = config.update {
+        it.copy(
+            goalDate = when (it.goalHorizon) {
+                TimeHorizon.DAY -> it.goalDate.plusDays(delta)
+                TimeHorizon.WEEK -> it.goalDate.plusWeeks(delta)
+                TimeHorizon.MONTH -> it.goalDate.plusMonths(delta)
+                TimeHorizon.YEAR -> it.goalDate.plusYears(delta)
             }
-        }
+        )
     }
 
-    private fun pauseTimer() {
-        _timerRunning.value = false
-        timerJob?.cancel()
-    }
-
-    fun resetTimer() {
-        pauseTimer()
-        _timerElapsedSeconds.value = 0
-    }
-
-    fun saveTimerSession(note: String = "") {
-        val elapsedSec = _timerElapsedSeconds.value
-        val minutes = (elapsedSec / 60).coerceAtLeast(1) // At least 1 min if user saves
-        val subId = _timerSelectedSubjectId.value ?: uiState.value.subjectProgressList.firstOrNull()?.subject?.id
-        if (subId != null && elapsedSec > 0) {
-            logStudySession(
-                subjectId = subId,
-                durationMinutes = minutes,
-                note = note.ifBlank { "Live Timer Session" },
-                date = LocalDate.now()
-            )
-            resetTimer()
-        }
-    }
-
-    // --- Period Goals (Day / Week / Month / Year) ---
-    fun addPeriodGoal(
-        title: String,
-        horizon: TimeHorizon = _selectedHorizon.value,
-        date: LocalDate = _selectedDate.value,
-        targetMinutes: Int = 0,
-        linkedSubjectId: Long? = null
-    ) {
+    fun addGoal(title: String, targetMinutes: Int, subjectId: Long?) {
         if (title.isBlank()) return
+        val cfg = config.value
         viewModelScope.launch {
             dao.insertPeriodGoal(
                 PeriodGoalEntity(
                     title = title.trim(),
-                    horizon = horizon.name,
-                    periodKey = getPeriodKey(date, horizon),
-                    targetMinutes = targetMinutes.coerceAtLeast(0),
-                    linkedSubjectId = linkedSubjectId
+                    horizon = cfg.goalHorizon.name,
+                    periodKey = periodKey(cfg.goalDate, cfg.goalHorizon),
+                    targetMinutes = targetMinutes,
+                    linkedSubjectId = subjectId
                 )
             )
         }
     }
 
-    fun togglePeriodGoal(goal: PeriodGoalEntity) {
-        viewModelScope.launch {
-            dao.updatePeriodGoal(goal.copy(isCompleted = !goal.isCompleted))
-        }
-    }
+    fun toggleGoal(goal: PeriodGoalEntity) = viewModelScope.launch { dao.updatePeriodGoal(goal.copy(isCompleted = !goal.isCompleted)) }
 
-    fun deletePeriodGoal(goal: PeriodGoalEntity) {
-        viewModelScope.launch {
-            dao.deletePeriodGoal(goal)
-        }
-    }
+    fun deleteGoal(goal: PeriodGoalEntity) = viewModelScope.launch { dao.deletePeriodGoal(goal) }
 
-    // --- Ideas (Day / Week / Month / Year) ---
-    fun addIdea(
-        title: String,
-        description: String,
-        category: String,
-        horizon: TimeHorizon,
-        date: LocalDate = _selectedDate.value
-    ) {
+    /* ------------------------------------------------------------------ */
+    /*  Ideas                                                              */
+    /* ------------------------------------------------------------------ */
+
+    fun addIdea(title: String, description: String, category: String, horizon: TimeHorizon) {
         if (title.isBlank()) return
         viewModelScope.launch {
             dao.insertIdea(
                 IdeaEntity(
                     title = title.trim(),
                     description = description.trim(),
-                    category = category.trim().ifBlank { "General" },
+                    category = category.trim(),
                     horizon = horizon.name,
-                    periodKey = getPeriodKey(date, horizon)
+                    periodKey = periodKey(config.value.today, horizon)
                 )
             )
         }
     }
 
-    fun toggleIdeaPin(idea: IdeaEntity) {
-        viewModelScope.launch {
-            dao.updateIdea(idea.copy(isPinned = !idea.isPinned))
-        }
-    }
+    fun toggleIdeaPin(idea: IdeaEntity) = viewModelScope.launch { dao.updateIdea(idea.copy(isPinned = !idea.isPinned)) }
+    fun toggleIdeaDone(idea: IdeaEntity) = viewModelScope.launch { dao.updateIdea(idea.copy(isCompleted = !idea.isCompleted)) }
+    fun deleteIdea(idea: IdeaEntity) = viewModelScope.launch { dao.deleteIdea(idea) }
 
-    fun toggleIdeaCompleted(idea: IdeaEntity) {
-        viewModelScope.launch {
-            dao.updateIdea(idea.copy(isCompleted = !idea.isCompleted))
-        }
-    }
+    /* ------------------------------------------------------------------ */
+    /*  Events                                                             */
+    /* ------------------------------------------------------------------ */
 
-    fun deleteIdea(idea: IdeaEntity) {
-        viewModelScope.launch {
-            dao.deleteIdea(idea)
-        }
-    }
-
-    // --- Conferences, Events & Activities ---
     fun addEvent(
         title: String,
         type: EventType,
         date: LocalDate,
-        timeRange: String,
+        hour: Int,
+        minute: Int,
+        reminderOffsetMinutes: Int,
+        repeatIntervalMinutes: Int,
         location: String,
-        notes: String
+        notes: String,
+        openGoogleCalendar: Boolean = false
     ) {
         if (title.isBlank()) return
+        val formattedTime = "%02d:%02d".format(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
         viewModelScope.launch {
-            dao.insertEvent(
-                EventActivityEntity(
-                    title = title.trim(),
-                    type = type.name,
-                    dateEpochDay = date.toEpochDay(),
-                    timeRange = timeRange.trim(),
-                    location = location.trim(),
-                    notes = notes.trim()
-                )
+            val entity = EventActivityEntity(
+                title = title.trim(),
+                type = type.name,
+                dateEpochDay = date.toEpochDay(),
+                timeRange = formattedTime,
+                hour = hour.coerceIn(0, 23),
+                minute = minute.coerceIn(0, 59),
+                reminderOffsetMinutes = reminderOffsetMinutes,
+                repeatIntervalMinutes = repeatIntervalMinutes,
+                location = location.trim(),
+                notes = notes.trim()
             )
+            val id = dao.insertEvent(entity)
+            val saved = entity.copy(id = id)
+            EventReminderScheduler.schedule(app, saved)
+            if (openGoogleCalendar) {
+                EventReminderScheduler.openInGoogleCalendar(app, saved)
+            }
         }
     }
 
-    fun toggleEventCompleted(event: EventActivityEntity) {
-        viewModelScope.launch {
-            dao.updateEvent(event.copy(isCompleted = !event.isCompleted))
+    fun toggleEvent(event: EventActivityEntity) = viewModelScope.launch {
+        val updated = event.copy(isCompleted = !event.isCompleted)
+        dao.updateEvent(updated)
+        if (updated.isCompleted) {
+            EventReminderScheduler.cancel(app, updated.id)
+        } else {
+            EventReminderScheduler.schedule(app, updated)
         }
     }
 
-    fun deleteEvent(event: EventActivityEntity) {
-        viewModelScope.launch {
-            dao.deleteEvent(event)
-        }
+    fun deleteEvent(event: EventActivityEntity) = viewModelScope.launch {
+        EventReminderScheduler.cancel(app, event.id)
+        dao.deleteEvent(event)
     }
 
-    private fun seedInitialDataIfNeeded() {
+    fun openEventInGoogleCalendar(event: EventActivityEntity) {
+        EventReminderScheduler.openInGoogleCalendar(app, event)
+    }
+
+    /* ------------------------------------------------------------------ */
+
+    private fun seedOnce() {
+        if (prefs.getBoolean("seeded_v2", false)) return
+        prefs.edit().putBoolean("seeded_v2", true).apply()
         viewModelScope.launch {
             if (dao.getSubjectCount() == 0) {
-                val today = LocalDate.now()
-                // 1. Seed initial subjects matching user's example (2h/week each)
-                val calcId = dao.insertSubject(
-                    SubjectEntity(
-                        name = "Λογισμός / Calculus",
-                        colorHex = 0xFF4F46E5, // Indigo
-                        weeklyTargetMinutes = 120 // 2 hours per week
-                    )
-                )
-                val algId = dao.insertSubject(
-                    SubjectEntity(
-                        name = "Γραμμική Άλγεβρα / Linear Algebra",
-                        colorHex = 0xFF0D9488, // Teal
-                        weeklyTargetMinutes = 120 // 2 hours per week
-                    )
-                )
-                val csId = dao.insertSubject(
-                    SubjectEntity(
-                        name = "Αλγόριθμοι & Δομές Δεδομένων",
-                        colorHex = 0xFFD97706, // Amber
-                        weeklyTargetMinutes = 180 // 3 hours per week
-                    )
-                )
-
-                // Seed a sample log on an earlier day of the current week or today so user can see progress
-                dao.insertStudyLog(
-                    StudyLogEntity(
-                        subjectId = algId,
-                        dateEpochDay = today.toEpochDay(),
-                        durationMinutes = 60,
-                        note = "Πίνακες & Ορίζουσες (Κεφ. 2)"
-                    )
-                )
-
-                // Seed Period Goals across Day / Week / Month / Year
-                dao.insertPeriodGoal(
-                    PeriodGoalEntity(
-                        title = "Επίλυση 10 ασκήσεων ολοκληρωμάτων",
-                        horizon = TimeHorizon.DAY.name,
-                        periodKey = getPeriodKey(today, TimeHorizon.DAY),
-                        linkedSubjectId = calcId,
-                        targetMinutes = 0
-                    )
-                )
-                dao.insertPeriodGoal(
-                    PeriodGoalEntity(
-                        title = "Ολοκλήρωση Εργασίας #1 στους Αλγορίθμους",
-                        horizon = TimeHorizon.WEEK.name,
-                        periodKey = getPeriodKey(today, TimeHorizon.WEEK),
-                        linkedSubjectId = csId,
-                        targetMinutes = 120
-                    )
-                )
-                dao.insertPeriodGoal(
-                    PeriodGoalEntity(
-                        title = "Επανάληψη ύλης ενδιάμεσης εξέτασης (Πρόοδος)",
-                        horizon = TimeHorizon.MONTH.name,
-                        periodKey = getPeriodKey(today, TimeHorizon.MONTH)
-                    )
-                )
-                dao.insertPeriodGoal(
-                    PeriodGoalEntity(
-                        title = "Επιτυχία σε όλα τα μαθήματα του έτους & δημοσίευση project",
-                        horizon = TimeHorizon.YEAR.name,
-                        periodKey = getPeriodKey(today, TimeHorizon.YEAR)
-                    )
-                )
-
-                // Seed Ideas organized by Day / Week / Month / Year
-                dao.insertIdea(
-                    IdeaEntity(
-                        title = "Δημιουργία cheat-sheet με τους βασικούς τύπους Λογισμού",
-                        description = "Να συγκεντρώσω παραγώγους, ολοκληρώματα και σειρές Taylor σε 2 σελίδες PDF.",
-                        category = "Μελέτη / Study",
-                        horizon = TimeHorizon.WEEK.name,
-                        periodKey = getPeriodKey(today, TimeHorizon.WEEK),
-                        isPinned = true
-                    )
-                )
-                dao.insertIdea(
-                    IdeaEntity(
-                        title = "Συμμετοχή σε Hackathon & Παρουσίαση Android Εφαρμογής",
-                        description = "Οργάνωση ομάδας 3 ατόμων και προετοιμασία ιδέας για φοιτητικό διαγωνισμό.",
-                        category = "Project",
-                        horizon = TimeHorizon.MONTH.name,
-                        periodKey = getPeriodKey(today, TimeHorizon.MONTH),
-                        isPinned = true
-                    )
-                )
-                dao.insertIdea(
-                    IdeaEntity(
-                        title = "Θερινή Πρακτική Άσκηση / Ερευνητικό Εργαστήριο",
-                        description = "Αναζήτηση θέσεων και προετοιμασία βιογραφικού/GitHub portfolio.",
-                        category = "Καριέρα / Career",
-                        horizon = TimeHorizon.YEAR.name,
-                        periodKey = getPeriodKey(today, TimeHorizon.YEAR)
-                    )
-                )
-
-                // Seed Conferences, Events & Activities
-                dao.insertEvent(
-                    EventActivityEntity(
-                        title = "Πανελλήνιο Συνέδριο Πληροφορικής & AI",
-                        type = EventType.CONFERENCE.name,
-                        dateEpochDay = today.plusDays(4).toEpochDay(),
-                        timeRange = "10:00 - 17:00",
-                        location = "Αμφιθέατρο Κεντρικού Κτιρίου / Online",
-                        notes = "Εγγραφή στις ομιλίες Machine Learning & Mobile Dev"
-                    )
-                )
-                dao.insertEvent(
-                    EventActivityEntity(
-                        title = "Workshop: Σύγχρονη Ανάπτυξη Εφαρμογών",
-                        type = EventType.EVENT.name,
-                        dateEpochDay = today.plusDays(1).toEpochDay(),
-                        timeRange = "18:00 - 20:00",
-                        location = "Εργαστήριο Β",
-                        notes = "Να έχω μαζί μου το laptop"
-                    )
-                )
-                dao.insertEvent(
-                    EventActivityEntity(
-                        title = "Προπόνηση / Γυμναστήριο",
-                        type = EventType.ACTIVITY.name,
-                        dateEpochDay = today.toEpochDay(),
-                        timeRange = "19:30 - 21:00",
-                        location = "Αθλητικό Κέντρο",
-                        notes = "Αποφόρτιση μετά το διάβασμα"
-                    )
-                )
+                dao.insertSubject(SubjectEntity(name = "Λογισμός", colorHex = 0xFF2563EB, weeklyTargetMinutes = 120))
+                dao.insertSubject(SubjectEntity(name = "Γραμμική Άλγεβρα", colorHex = 0xFF16A34A, weeklyTargetMinutes = 120))
             }
         }
     }
 
     companion object {
-        fun getPeriodKey(date: LocalDate, horizon: TimeHorizon): String {
-            return when (horizon) {
-                TimeHorizon.DAY -> date.toString() // YYYY-MM-DD
-                TimeHorizon.WEEK -> {
-                    val wf = WeekFields.ISO
-                    val week = date.get(wf.weekOfWeekBasedYear())
-                    val weekYear = date.get(wf.weekBasedYear())
-                    "%d-W%02d".format(weekYear, week)
-                }
-                TimeHorizon.MONTH -> "%d-%02d".format(date.year, date.monthValue)
-                TimeHorizon.YEAR -> date.year.toString()
+        fun weekRange(date: LocalDate): Pair<Long, Long> {
+            val start = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            return start.toEpochDay() to start.plusDays(6).toEpochDay()
+        }
+
+        fun statsRange(anchor: LocalDate, range: StatsRange): LongRange = when (range) {
+            StatsRange.WEEK -> weekRange(anchor).let { it.first..it.second }
+            StatsRange.MONTH -> YearMonth.from(anchor).let { it.atDay(1).toEpochDay()..it.atEndOfMonth().toEpochDay() }
+            StatsRange.YEAR -> LocalDate.of(anchor.year, 1, 1).toEpochDay()..LocalDate.of(anchor.year, 12, 31).toEpochDay()
+        }
+
+        fun shift(anchor: LocalDate, range: StatsRange, delta: Long): LocalDate = when (range) {
+            StatsRange.WEEK -> anchor.plusWeeks(delta)
+            StatsRange.MONTH -> anchor.plusMonths(delta)
+            StatsRange.YEAR -> anchor.plusYears(delta)
+        }
+
+        fun periodRange(date: LocalDate, h: TimeHorizon): LongRange = when (h) {
+            TimeHorizon.DAY -> date.toEpochDay()..date.toEpochDay()
+            TimeHorizon.WEEK -> statsRange(date, StatsRange.WEEK)
+            TimeHorizon.MONTH -> statsRange(date, StatsRange.MONTH)
+            TimeHorizon.YEAR -> statsRange(date, StatsRange.YEAR)
+        }
+
+        fun periodKey(date: LocalDate, horizon: TimeHorizon): String = when (horizon) {
+            TimeHorizon.DAY -> date.toString()
+            TimeHorizon.WEEK -> {
+                val wf = WeekFields.ISO
+                "%d-W%02d".format(date.get(wf.weekBasedYear()), date.get(wf.weekOfWeekBasedYear()))
             }
+            TimeHorizon.MONTH -> "%d-%02d".format(date.year, date.monthValue)
+            TimeHorizon.YEAR -> date.year.toString()
         }
     }
 }
