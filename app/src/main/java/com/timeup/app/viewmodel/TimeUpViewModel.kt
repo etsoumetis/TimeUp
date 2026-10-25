@@ -2,6 +2,7 @@ package com.timeup.app.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.timeup.app.data.EventActivityEntity
@@ -11,6 +12,7 @@ import com.timeup.app.data.PeriodGoalEntity
 import com.timeup.app.data.StudyLogEntity
 import com.timeup.app.data.SubjectEntity
 import com.timeup.app.data.TimeHorizon
+import com.timeup.app.data.TimeUpBackupManager
 import com.timeup.app.data.TimeUpDatabase
 import com.timeup.app.i18n.AppLanguage
 import com.timeup.app.i18n.Strings
@@ -118,6 +120,21 @@ data class UiState(
     val loaded: Boolean = false,
     val language: AppLanguage = AppLanguage.EL,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val profileName: String = "",
+    val googleEmail: String = "",
+    val autoSyncCalendar: Boolean = false,
+    val linkedDriveUri: String = "",
+    val lastSyncMillis: Long = 0L,
+    val syncMessage: String? = null,
+    val notificationsEnabled: Boolean = true,
+    val defaultEventRemOffset: Int = 60,
+    val defaultEventRepInterval: Int = 0,
+    val studyRemEnabled: Boolean = false,
+    val studyRemDaysMask: Int = 0b1111111,
+    val studyRemHour: Int = 17,
+    val studyRemMinute: Int = 0,
+    val studyRemTimesPerDay: Int = 1,
+    val studyRemCustomMsg: String = "",
     val defaultSubjectTarget: Int = 120,
     val today: LocalDate = LocalDate.now(),
     val dailyTarget: Int = 120,
@@ -149,6 +166,21 @@ class TimeUpViewModel(application: Application) : AndroidViewModel(application) 
     private data class Config(
         val lang: AppLanguage,
         val themeMode: ThemeMode,
+        val profileName: String,
+        val googleEmail: String,
+        val autoSyncCalendar: Boolean,
+        val linkedDriveUri: String,
+        val lastSyncMillis: Long,
+        val syncMessage: String?,
+        val notificationsEnabled: Boolean,
+        val defaultEventRemOffset: Int,
+        val defaultEventRepInterval: Int,
+        val studyRemEnabled: Boolean,
+        val studyRemDaysMask: Int,
+        val studyRemHour: Int,
+        val studyRemMinute: Int,
+        val studyRemTimesPerDay: Int,
+        val studyRemCustomMsg: String,
         val defaultSubjectTarget: Int,
         val dailyTarget: Int,
         val weeklyTarget: Int,
@@ -164,6 +196,21 @@ class TimeUpViewModel(application: Application) : AndroidViewModel(application) 
         Config(
             lang = if (prefs.getString("lang", "EL") == "EN") AppLanguage.EN else AppLanguage.EL,
             themeMode = runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", "LIGHT") ?: "LIGHT") }.getOrDefault(ThemeMode.LIGHT),
+            profileName = prefs.getString("profile_name", "") ?: "",
+            googleEmail = prefs.getString("google_email", "") ?: "",
+            autoSyncCalendar = prefs.getBoolean("auto_sync_calendar", false),
+            linkedDriveUri = prefs.getString("linked_drive_uri", "") ?: "",
+            lastSyncMillis = prefs.getLong("last_sync_ms", 0L),
+            syncMessage = null,
+            notificationsEnabled = prefs.getBoolean("notifications_enabled", true),
+            defaultEventRemOffset = prefs.getInt("default_event_rem_offset", 60),
+            defaultEventRepInterval = prefs.getInt("default_event_rep_interval", 0),
+            studyRemEnabled = prefs.getBoolean("study_rem_enabled", false),
+            studyRemDaysMask = prefs.getInt("study_rem_days_mask", 0b1111111),
+            studyRemHour = prefs.getInt("study_rem_hour", 17),
+            studyRemMinute = prefs.getInt("study_rem_minute", 0),
+            studyRemTimesPerDay = prefs.getInt("study_rem_times_per_day", 1),
+            studyRemCustomMsg = prefs.getString("study_rem_custom_msg", "") ?: "",
             defaultSubjectTarget = prefs.getInt("default_subject_target_min", 120),
             dailyTarget = prefs.getInt("daily_target_min", 120),
             weeklyTarget = prefs.getInt("weekly_target_min", 840),
@@ -302,6 +349,21 @@ class TimeUpViewModel(application: Application) : AndroidViewModel(application) 
             loaded = true,
             language = cfg.lang,
             themeMode = cfg.themeMode,
+            profileName = cfg.profileName,
+            googleEmail = cfg.googleEmail,
+            autoSyncCalendar = cfg.autoSyncCalendar,
+            linkedDriveUri = cfg.linkedDriveUri,
+            lastSyncMillis = cfg.lastSyncMillis,
+            syncMessage = cfg.syncMessage,
+            notificationsEnabled = cfg.notificationsEnabled,
+            defaultEventRemOffset = cfg.defaultEventRemOffset,
+            defaultEventRepInterval = cfg.defaultEventRepInterval,
+            studyRemEnabled = cfg.studyRemEnabled,
+            studyRemDaysMask = cfg.studyRemDaysMask,
+            studyRemHour = cfg.studyRemHour,
+            studyRemMinute = cfg.studyRemMinute,
+            studyRemTimesPerDay = cfg.studyRemTimesPerDay,
+            studyRemCustomMsg = cfg.studyRemCustomMsg,
             defaultSubjectTarget = cfg.defaultSubjectTarget,
             today = today,
             dailyTarget = cfg.dailyTarget,
@@ -565,6 +627,188 @@ class TimeUpViewModel(application: Application) : AndroidViewModel(application) 
         config.update { it.copy(dailyTarget = daily, weeklyTarget = weekly, monthlyTarget = monthly) }
     }
 
+    fun saveProfile(name: String, email: String) {
+        val cleanName = name.trim()
+        val cleanEmail = email.trim()
+        prefs.edit()
+            .putString("profile_name", cleanName)
+            .putString("google_email", cleanEmail)
+            .apply()
+        config.update { it.copy(profileName = cleanName, googleEmail = cleanEmail) }
+    }
+
+    fun disconnectGoogleAccount() {
+        prefs.edit()
+            .remove("google_email")
+            .remove("linked_drive_uri")
+            .apply()
+        config.update { it.copy(googleEmail = "", linkedDriveUri = "") }
+    }
+
+    fun setAutoSyncCalendar(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_sync_calendar", enabled).apply()
+        config.update { it.copy(autoSyncCalendar = enabled) }
+    }
+
+    fun exportToDrive(uri: Uri) {
+        val s = stringsFor(config.value.lang)
+        viewModelScope.launch {
+            val ok = TimeUpBackupManager.exportToUri(app, dao, uri)
+            if (ok) {
+                val now = prefs.getLong("last_sync_ms", System.currentTimeMillis())
+                val linked = prefs.getString("linked_drive_uri", uri.toString()) ?: uri.toString()
+                config.update {
+                    it.copy(
+                        linkedDriveUri = linked,
+                        lastSyncMillis = now,
+                        syncMessage = s.syncSuccessMsg
+                    )
+                }
+            } else {
+                config.update { it.copy(syncMessage = s.syncErrorMsg) }
+            }
+        }
+    }
+
+    fun syncNowToLinkedDrive(onNeedFilePicker: () -> Unit) {
+        val linked = config.value.linkedDriveUri
+        if (linked.isBlank()) {
+            onNeedFilePicker()
+            return
+        }
+        val s = stringsFor(config.value.lang)
+        viewModelScope.launch {
+            val uri = runCatching { Uri.parse(linked) }.getOrNull()
+            if (uri == null) {
+                onNeedFilePicker()
+                return@launch
+            }
+            val ok = TimeUpBackupManager.exportToUri(app, dao, uri)
+            if (ok) {
+                val now = prefs.getLong("last_sync_ms", System.currentTimeMillis())
+                config.update { it.copy(lastSyncMillis = now, syncMessage = s.syncSuccessMsg) }
+            } else {
+                onNeedFilePicker()
+            }
+        }
+    }
+
+    fun importFromDrive(uri: Uri) {
+        val s = stringsFor(config.value.lang)
+        viewModelScope.launch {
+            val ok = TimeUpBackupManager.importFromUri(app, dao, uri)
+            if (ok) {
+                val lang = if (prefs.getString("lang", "EL") == "EN") AppLanguage.EN else AppLanguage.EL
+                val themeMode = runCatching {
+                    ThemeMode.valueOf(prefs.getString("theme_mode", "LIGHT") ?: "LIGHT")
+                }.getOrDefault(ThemeMode.LIGHT)
+                config.update {
+                    it.copy(
+                        lang = lang,
+                        themeMode = themeMode,
+                        profileName = prefs.getString("profile_name", "") ?: "",
+                        googleEmail = prefs.getString("google_email", "") ?: "",
+                        autoSyncCalendar = prefs.getBoolean("auto_sync_calendar", false),
+                        linkedDriveUri = prefs.getString("linked_drive_uri", uri.toString()) ?: uri.toString(),
+                        lastSyncMillis = prefs.getLong("last_sync_ms", System.currentTimeMillis()),
+                        notificationsEnabled = prefs.getBoolean("notifications_enabled", true),
+                        defaultEventRemOffset = prefs.getInt("default_event_rem_offset", 60),
+                        defaultEventRepInterval = prefs.getInt("default_event_rep_interval", 0),
+                        studyRemEnabled = prefs.getBoolean("study_rem_enabled", false),
+                        studyRemDaysMask = prefs.getInt("study_rem_days_mask", 0b1111111),
+                        studyRemHour = prefs.getInt("study_rem_hour", 17),
+                        studyRemMinute = prefs.getInt("study_rem_minute", 0),
+                        studyRemTimesPerDay = prefs.getInt("study_rem_times_per_day", 1),
+                        studyRemCustomMsg = prefs.getString("study_rem_custom_msg", "") ?: "",
+                        defaultSubjectTarget = prefs.getInt("default_subject_target_min", 120),
+                        dailyTarget = prefs.getInt("daily_target_min", 120),
+                        weeklyTarget = prefs.getInt("weekly_target_min", 840),
+                        monthlyTarget = prefs.getInt("monthly_target_min", 3600),
+                        syncMessage = stringsFor(lang).restoreSuccessMsg
+                    )
+                }
+            } else {
+                config.update { it.copy(syncMessage = s.syncErrorMsg) }
+            }
+        }
+    }
+
+    fun clearSyncMessage() {
+        config.update { it.copy(syncMessage = null) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("notifications_enabled", enabled).apply()
+        config.update { it.copy(notificationsEnabled = enabled) }
+        EventReminderScheduler.syncStudyReminders(app)
+        viewModelScope.launch {
+            dao.getAllEventsSnapshot().forEach { ev ->
+                if (enabled) EventReminderScheduler.schedule(app, ev)
+                else EventReminderScheduler.cancel(app, ev.id)
+            }
+        }
+    }
+
+    fun setDefaultEventReminders(offsetMinutes: Int, repeatIntervalMinutes: Int) {
+        prefs.edit()
+            .putInt("default_event_rem_offset", offsetMinutes)
+            .putInt("default_event_rep_interval", repeatIntervalMinutes)
+            .apply()
+        config.update {
+            it.copy(
+                defaultEventRemOffset = offsetMinutes,
+                defaultEventRepInterval = repeatIntervalMinutes
+            )
+        }
+    }
+
+    fun updateStudyReminders(
+        enabled: Boolean = config.value.studyRemEnabled,
+        daysMask: Int = config.value.studyRemDaysMask,
+        hour: Int = config.value.studyRemHour,
+        minute: Int = config.value.studyRemMinute,
+        timesPerDay: Int = config.value.studyRemTimesPerDay,
+        customMsg: String = config.value.studyRemCustomMsg
+    ) {
+        val safeHour = hour.coerceIn(0, 23)
+        val safeMinute = minute.coerceIn(0, 59)
+        val safeTimes = timesPerDay.coerceIn(1, 5)
+        prefs.edit()
+            .putBoolean("study_rem_enabled", enabled)
+            .putInt("study_rem_days_mask", daysMask)
+            .putInt("study_rem_hour", safeHour)
+            .putInt("study_rem_minute", safeMinute)
+            .putInt("study_rem_times_per_day", safeTimes)
+            .putString("study_rem_custom_msg", customMsg)
+            .apply()
+        config.update {
+            it.copy(
+                studyRemEnabled = enabled,
+                studyRemDaysMask = daysMask,
+                studyRemHour = safeHour,
+                studyRemMinute = safeMinute,
+                studyRemTimesPerDay = safeTimes,
+                studyRemCustomMsg = customMsg
+            )
+        }
+        EventReminderScheduler.syncStudyReminders(app)
+    }
+
+    fun sendTestStudyNotification() {
+        EventReminderScheduler.postStudyNotificationNow(app)
+    }
+
+    fun syncStudyReminderToGoogleCalendar() {
+        val cfg = config.value
+        EventReminderScheduler.openStudyReminderInGoogleCalendar(
+            context = app,
+            daysMask = cfg.studyRemDaysMask,
+            hour = cfg.studyRemHour,
+            minute = cfg.studyRemMinute,
+            customMessage = cfg.studyRemCustomMsg
+        )
+    }
+
     fun refreshDay() {
         val now = LocalDate.now()
         if (config.value.today != now) config.update { it.copy(today = now) }
@@ -751,7 +995,7 @@ class TimeUpViewModel(application: Application) : AndroidViewModel(application) 
             val id = dao.insertEvent(entity)
             val saved = entity.copy(id = id)
             EventReminderScheduler.schedule(app, saved)
-            if (openGoogleCalendar) {
+            if (openGoogleCalendar || config.value.autoSyncCalendar) {
                 EventReminderScheduler.openInGoogleCalendar(app, saved)
             }
         }

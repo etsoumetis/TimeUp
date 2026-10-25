@@ -11,6 +11,7 @@ class TimeUpApplication : Application() {
         TimerStore.load(this)
         TimerNotifier.ensureChannel(this)
         EventReminderScheduler.ensureChannel(this)
+        EventReminderScheduler.syncStudyReminders(this)
         TimerNotifier.sync(this)
     }
 }

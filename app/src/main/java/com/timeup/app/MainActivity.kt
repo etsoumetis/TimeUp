@@ -35,9 +35,9 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -218,6 +218,8 @@ fun TimeUpApp(vm: TimeUpViewModel = viewModel()) {
         if (showNewEventSheet) {
             EventSheet(
                 today = ui.today,
+                defaultReminderOffset = ui.defaultEventRemOffset,
+                defaultRepeatInterval = ui.defaultEventRepInterval,
                 onDismiss = { showNewEventSheet = false },
                 onSave = { title, type, date, hour, minute, remOffset, repInt, loc, notes, openCal ->
                     if (remOffset >= 0 && Build.VERSION.SDK_INT >= 33 &&
@@ -332,6 +334,18 @@ fun TimeUpApp(vm: TimeUpViewModel = viewModel()) {
 
                         4 -> SettingsScreen(
                             ui = ui,
+                            onSaveProfile = vm::saveProfile,
+                            onDisconnectGoogle = vm::disconnectGoogleAccount,
+                            onAutoSyncCalendar = vm::setAutoSyncCalendar,
+                            onExportToDrive = vm::exportToDrive,
+                            onSyncNowToDrive = vm::syncNowToLinkedDrive,
+                            onImportFromDrive = vm::importFromDrive,
+                            onClearSyncMessage = vm::clearSyncMessage,
+                            onSetNotificationsEnabled = vm::setNotificationsEnabled,
+                            onSetDefaultEventReminders = vm::setDefaultEventReminders,
+                            onUpdateStudyReminders = vm::updateStudyReminders,
+                            onTestStudyNotification = vm::sendTestStudyNotification,
+                            onSyncStudyReminderToCalendar = vm::syncStudyReminderToGoogleCalendar,
                             onThemeMode = vm::setThemeMode,
                             onLanguage = vm::setLanguage,
                             onDefaultSubjectTarget = vm::setDefaultSubjectTarget,
@@ -342,7 +356,7 @@ fun TimeUpApp(vm: TimeUpViewModel = viewModel()) {
                 }
             }
 
-            // Custom 5-tab Floating Pill Dock (Today, Study, Stats, Plan, Settings)
+            // Custom 5-tab Floating Pill Dock (Today, Study, Stats, Plan, Profile)
             FloatingNavDock(
                 selected = tab,
                 onSelect = { tab = it },
@@ -352,7 +366,7 @@ fun TimeUpApp(vm: TimeUpViewModel = viewModel()) {
                     Icons.Rounded.Schedule,
                     Icons.Rounded.BarChart,
                     Icons.Rounded.CalendarToday,
-                    Icons.Rounded.Tune
+                    Icons.Rounded.Person
                 ),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

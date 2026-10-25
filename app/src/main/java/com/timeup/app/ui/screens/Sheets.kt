@@ -314,6 +314,8 @@ fun eventTypeLabel(type: String, s: Strings) = when (type) {
 @Composable
 fun EventSheet(
     today: LocalDate,
+    defaultReminderOffset: Int = 60,
+    defaultRepeatInterval: Int = 0,
     onDismiss: () -> Unit,
     onSave: (
         title: String,
@@ -334,8 +336,8 @@ fun EventSheet(
     var date by remember { mutableStateOf(today) }
     var hour by remember { mutableIntStateOf(10) }
     var minute by remember { mutableIntStateOf(0) }
-    var reminderOffset by remember { mutableIntStateOf(60) } // 1h before default
-    var repeatInterval by remember { mutableIntStateOf(0) }  // Once default
+    var reminderOffset by remember { mutableIntStateOf(defaultReminderOffset) }
+    var repeatInterval by remember { mutableIntStateOf(defaultRepeatInterval) }
     var location by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var openGoogleCal by remember { mutableStateOf(false) }

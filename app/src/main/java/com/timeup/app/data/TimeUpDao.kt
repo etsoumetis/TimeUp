@@ -81,4 +81,35 @@ interface TimeUpDao {
 
     @Delete
     suspend fun deleteEvent(event: EventActivityEntity)
+
+    // --- Cloud Backup / Restore Snapshots ---
+    @Query("SELECT * FROM subjects ORDER BY id ASC")
+    suspend fun getAllSubjectsSnapshot(): List<SubjectEntity>
+
+    @Query("SELECT * FROM study_logs ORDER BY id ASC")
+    suspend fun getAllStudyLogsSnapshot(): List<StudyLogEntity>
+
+    @Query("SELECT * FROM period_goals ORDER BY id ASC")
+    suspend fun getAllPeriodGoalsSnapshot(): List<PeriodGoalEntity>
+
+    @Query("SELECT * FROM ideas ORDER BY id ASC")
+    suspend fun getAllIdeasSnapshot(): List<IdeaEntity>
+
+    @Query("SELECT * FROM events_activities ORDER BY id ASC")
+    suspend fun getAllEventsSnapshot(): List<EventActivityEntity>
+
+    @Query("DELETE FROM subjects")
+    suspend fun deleteAllSubjects()
+
+    @Query("DELETE FROM study_logs")
+    suspend fun deleteAllStudyLogs()
+
+    @Query("DELETE FROM period_goals")
+    suspend fun deleteAllPeriodGoals()
+
+    @Query("DELETE FROM ideas")
+    suspend fun deleteAllIdeas()
+
+    @Query("DELETE FROM events_activities")
+    suspend fun deleteAllEvents()
 }
