@@ -1,0 +1,19 @@
+*.iml
+.gradle
+/local.properties
+local.properties
+/.idea
+.DS_Store
+/build
+app/build
+/captures
+.externalNativeBuild
+.cxx
+
+# Keystore files (never commit signing keys)
+*.jks
+*.keystore
+
+# Local agent / IDE configs
+.agents/
+.vscode/
