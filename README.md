@@ -1,25 +1,51 @@
-# TimeUp — Study & Activity Organizer for Android
+<p align="center">
+  <img src="assets/logo/png/timeup_logo_192.png" alt="TimeUp Logo" width="96" />
+</p>
 
-**TimeUp** is an offline-first Native Android application built with **Kotlin**, **Jetpack Compose (Material 3)**, and **Room (SQLite)** designed to organize study time, subject targets, ideas, and events across **Day / Week / Month / Year** horizons.
+<h1 align="center">TimeUp — Study &amp; Activity Organizer for Android</h1>
+
+<p align="center">
+  An offline-first Native Android application built with <strong>Kotlin</strong>, <strong>Jetpack Compose (Material 3)</strong>, and <strong>Room (SQLite)</strong> to organize study time, subject goals, ideas, and events across <strong>Day / Week / Month / Year</strong> horizons.
+</p>
+
+> **License Notice:** This repository is published in **view-only mode** for portfolio and technical evaluation. **All rights reserved** — commercial use, redistribution, or store publishing is prohibited without prior written permission. See [`LICENSE`](LICENSE).
+
+---
+
+## Screenshots
+
+| Today Dashboard | Study &amp; Live Timer | Analytics &amp; Goal Frequency | Plan (Goals, Ideas &amp; Events) |
+| :---: | :---: | :---: | :---: |
+| <img src="assets/screenshots/01_today.png" width="200" alt="Today Screen" /> | <img src="assets/screenshots/02_study.png" width="200" alt="Study Screen" /> | <img src="assets/screenshots/03_stats.png" width="200" alt="Stats Screen" /> | <img src="assets/screenshots/04_plan.png" width="200" alt="Plan Screen" /> |
+
+---
 
 ## Key Features
 
-- **Smart Goal Auto-Sync (Day / Week / Month / Year)**:
-  - Set a general daily study goal (e.g., 2 hours/day) and weekly goals per subject (e.g., 2 hours/week for *Calculus*).
-  - Logging study time for a subject automatically updates and ticks (✅) both your **Daily General Study Goal** and that **Subject's Weekly Goal**, as well as monthly/yearly totals.
-- **Subject Progress & Remaining Hours**:
-  - Track how many hours you have studied today, this week, this month, and in total, plus how many hours/minutes remain per subject for the week.
-  - Includes a **7-day visual breakdown (Mon–Sun)** per subject so you never forget which day you studied.
-  - Built-in **Live Study Timer** to track and save sessions directly.
-- **Ideas by Time Horizon**:
-  - Capture and filter ideas, projects, and goals organized by **Day**, **Week**, **Month**, or **Year**.
-- **Conferences, Events & Activities**:
-  - Track conferences, workshops, extracurricular activities, and deadlines with date, time, location, and notes.
-- **Bilingual UI (Greek & English)**:
-  - Instant one-tap language switch (`ΕΛ / EN`) in the top bar.
+- **Smart Goal Auto-Sync (Day / Week / Month / Year):**
+  - Configure a daily study target (e.g., 2h/day) alongside weekly targets per subject (e.g., *Linear Algebra*, *Physics*, *Calculus I*).
+  - Logging a study session automatically updates your daily ring, 7-day success/miss streak, subject progress bars, and monthly/yearly totals.
+- **Live Study Timer & Background Notifications:**
+  - Start/pause/complete live study sessions per subject with persistent notification controls (`TimerNotifier`, `TimerActionReceiver`, `TimerStore`).
+- **Statistics & Goal Frequency Tracking:**
+  - Switch between **Week / Month / Year** views with comparative period deltas, daily bar charts, and success-rate metrics across daily goals, subjects, and deadlines.
+- **Plan — Goals, Ideas & Event Reminders:**
+  - Capture horizon-based goals and ideas, plus conferences/deadlines/events with scheduled local reminders (`EventReminderSystem`).
+- **Offline-First & Bilingual (`EN / ΕΛ`):**
+  - 100% local Room SQLite storage (zero external server, zero tracking) with instant Greek & English UI switching and local JSON backup/restore (`TimeUpBackupManager`).
 
-## Tech Stack
+---
 
-- **UI**: Kotlin + Jetpack Compose + Material 3
-- **Architecture**: MVVM (`TimeUpViewModel` + reactive Kotlin `StateFlow`)
-- **Database**: Room (`SQLite`) offline-first local storage
+## Tech Stack & Architecture
+
+- **Language:** Kotlin
+- **UI Framework:** Jetpack Compose + Material 3 (custom Manrope typography)
+- **Architecture:** MVVM (`TimeUpViewModel` + reactive Kotlin `StateFlow` & Coroutines)
+- **Persistence:** AndroidX Room (`SQLite`) + local DataStore / SharedPreferences
+- **Background & Reminders:** `AlarmManager` / `BroadcastReceiver` + Android Notification Channels
+
+---
+
+## License
+
+Copyright (c) 2026. **All Rights Reserved.** See [`LICENSE`](LICENSE) for view-only evaluation terms.
